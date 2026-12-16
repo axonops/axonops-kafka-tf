@@ -145,7 +145,7 @@ func (r *cassandraAdaptiveRepairResource) Schema(ctx context.Context, req resour
 			"segment_timeout": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
-				Default:     stringdefault.StaticString("2h"),
+				Default:     stringdefault.StaticString(defaultSegmentTimeout),
 				Description: "How long a single repair segment may run before it is treated as failed and retried, as a single-unit duration such as \"90m\" or \"2h\". Default: 2h",
 				Validators:  []validator.String{singleUnitDurationValidator()},
 			},
@@ -215,11 +215,24 @@ func setAdaptiveRepairExtras(settings *axonopsClient.AdaptiveRepairSettings, dat
 	settings.OptimiseStreams = data.OptimiseStreams.ValueBool()
 }
 
+// defaultSegmentTimeout is the timeout the server uses when none is stored.
+const defaultSegmentTimeout = "2h"
+
+// effectiveSegmentTimeout returns the segment timeout the server applies. A
+// cluster set up before the setting existed stores 0s (or nothing), which the
+// server treats as its 2h default, so it reads as 2h rather than as a change.
+func effectiveSegmentTimeout(api string) string {
+	if d, ok := parseDuration(api); api == "" || (ok && d == 0) {
+		return defaultSegmentTimeout
+	}
+	return api
+}
+
 // readAdaptiveRepairExtras copies the segment and Paxos settings from the API,
 // keeping the configured spelling of segment_timeout when it is equivalent.
 func readAdaptiveRepairExtras(data *cassandraAdaptiveRepairResourceData, settings *axonopsClient.AdaptiveRepairSettings) {
 	data.MaxSegmentsPerTable = types.Int64Value(int64(settings.MaxSegmentsPerTable))
-	data.SegmentTimeout = types.StringValue(preferPriorDuration(data.SegmentTimeout.ValueString(), settings.SegmentTimeout))
+	data.SegmentTimeout = types.StringValue(preferPriorDuration(data.SegmentTimeout.ValueString(), effectiveSegmentTimeout(settings.SegmentTimeout)))
 	data.SkipPaxos = types.BoolValue(settings.SkipPaxos)
 	data.PaxosOnly = types.BoolValue(settings.PaxosOnly)
 	data.OptimiseStreams = types.BoolValue(settings.OptimiseStreams)
@@ -420,7 +433,7 @@ func (r *cassandraAdaptiveRepairResource) Delete(ctx context.Context, req resour
 		SegmentsPerVnode:      1,
 		SegmentTargetSizeMB:   1024,
 		MaxSegmentsPerTable:   131072,
-		SegmentTimeout:        "2h",
+		SegmentTimeout:        defaultSegmentTimeout,
 	}
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
@@ -469,7 +482,7 @@ func (r *cassandraAdaptiveRepairResource) ImportState(ctx context.Context, req r
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segments_per_vnode"), int64(settings.SegmentsPerVnode))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_target_size_mb"), int64(settings.SegmentTargetSizeMB))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("max_segments_per_table"), int64(settings.MaxSegmentsPerTable))...)
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_timeout"), settings.SegmentTimeout)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_timeout"), effectiveSegmentTimeout(settings.SegmentTimeout))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("skip_paxos"), settings.SkipPaxos)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("paxos_only"), settings.PaxosOnly)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("optimise_streams"), settings.OptimiseStreams)...)

@@ -100,7 +100,7 @@ resource "axonops_metric_alert_rule" "under_replicated" {
 - `rack` (List of String) Rack filters.
 - `scope` (List of String) Scope filters.
 - `topic` (List of String) Kafka topic filters.
-- `warning_enabled` (Boolean) Whether the warning threshold is evaluated. Set false for a critical-only alert. When unset, defaults to true, or to false when warning_value equals critical_value, because the server never evaluates a warning threshold equal to the critical one.
+- `warning_enabled` (Boolean) Whether the warning threshold is evaluated. Set false for a critical-only alert. When unset, defaults to true, or to false when warning_value equals critical_value, because the server never evaluates a warning threshold equal to the critical one. Cannot be true when the two values are equal.
 
 ### Read-Only
 

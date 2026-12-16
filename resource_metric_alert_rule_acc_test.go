@@ -277,7 +277,98 @@ resource "axonops_metric_alert_rule" "m" {
 }
 `,
 				PlanOnly:    true,
-				ExpectError: regexp.MustCompile(`At least one of warning_enabled and critical_enabled`),
+				ExpectError: regexp.MustCompile(`At least one threshold must be evaluated`),
+			},
+		},
+	})
+}
+
+// TestAccMetricAlertRule_warningDefaultFollowsValues guards against an unset
+// warning_enabled keeping its value from state: a rule created with equal
+// thresholds (warning off) must turn the warning threshold on once the
+// values differ, and must send that to the server.
+func TestAccMetricAlertRule_warningDefaultFollowsValues(t *testing.T) {
+	srv := newAccTestServer(t)
+	seedMetricDashboardFixture(srv, "cassandra", "ccluster")
+
+	storedWarning := func(want bool) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			srv.mu.Lock()
+			defer srv.mu.Unlock()
+			for _, rules := range srv.alertRules {
+				for _, r := range rules {
+					if r.Alert == "lag" {
+						if r.WarningValueActive != want {
+							return fmt.Errorf("stored warningValueActive=%v, want %v", r.WarningValueActive, want)
+						}
+						return nil
+					}
+				}
+			}
+			return fmt.Errorf("alert rule lag not stored")
+		}
+	}
+
+	config := func(critical int) string {
+		return testAccProviderConfig(srv.URL()) + fmt.Sprintf(`
+resource "axonops_metric_alert_rule" "m" {
+  cluster_name   = "ccluster"
+  cluster_type   = "cassandra"
+  name           = "lag"
+  operator       = ">"
+  warning_value  = 1
+  critical_value = %d
+  duration       = "5m"
+  dashboard      = "Overview"
+  chart          = "CPU Usage"
+}
+`, critical)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config(1),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("axonops_metric_alert_rule.m", "warning_enabled", "false"),
+					resource.TestCheckResourceAttr("axonops_metric_alert_rule.m", "critical_enabled", "true"),
+				),
+			},
+			{
+				Config: config(5),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("axonops_metric_alert_rule.m", "warning_enabled", "true"),
+					storedWarning(true),
+				),
+			},
+		},
+	})
+}
+
+func TestAccMetricAlertRule_warningEnabledWithEqualValuesRejected(t *testing.T) {
+	srv := newAccTestServer(t)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig(srv.URL()) + `
+resource "axonops_metric_alert_rule" "m" {
+  cluster_name    = "ccluster"
+  cluster_type    = "cassandra"
+  name            = "cpu-high"
+  operator        = ">"
+  warning_value   = 90
+  critical_value  = 90
+  duration        = "5m"
+  dashboard       = "Overview"
+  chart           = "CPU Usage"
+  warning_enabled = true
+}
+`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`warning_enabled cannot be true when warning_value equals critical_value`),
 			},
 		},
 	})

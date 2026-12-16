@@ -174,7 +174,7 @@ func (d *cassandraAdaptiveRepairDataSource) Read(ctx context.Context, req dataso
 	}
 	data.RepairAheadOfSchedule = types.BoolValue(settings.RepairAheadOfSchedule)
 	data.MaxSegmentsPerTable = types.Int64Value(int64(settings.MaxSegmentsPerTable))
-	data.SegmentTimeout = types.StringValue(settings.SegmentTimeout)
+	data.SegmentTimeout = types.StringValue(effectiveSegmentTimeout(settings.SegmentTimeout))
 	data.SkipPaxos = types.BoolValue(settings.SkipPaxos)
 	data.PaxosOnly = types.BoolValue(settings.PaxosOnly)
 	data.OptimiseStreams = types.BoolValue(settings.OptimiseStreams)

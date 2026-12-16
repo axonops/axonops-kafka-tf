@@ -131,3 +131,32 @@ resource "axonops_cassandra_adaptive_repair" "a" {
 		},
 	})
 }
+
+// TestAccCassandraAdaptiveRepair_zeroSegmentTimeoutNoDrift checks that a
+// cluster storing 0s (set up before the setting existed) reads as the
+// server's 2h default, so the default config plans no change.
+func TestAccCassandraAdaptiveRepair_zeroSegmentTimeoutNoDrift(t *testing.T) {
+	srv := newAccTestServer(t)
+	config := testAccProviderConfig(srv.URL()) + `
+resource "axonops_cassandra_adaptive_repair" "a" {
+  cluster_name = "ccluster"
+  cluster_type = "cassandra"
+}
+`
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				PreConfig: func() {
+					srv.mu.Lock()
+					defer srv.mu.Unlock()
+					srv.adaptiveRepair[clusterKey("cassandra", "ccluster")].SegmentTimeout = "0s"
+				},
+				Config:   config,
+				PlanOnly: true,
+			},
+		},
+	})
+}

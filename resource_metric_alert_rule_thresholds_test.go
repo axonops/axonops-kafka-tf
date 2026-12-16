@@ -19,6 +19,7 @@ func TestThresholdFlagsFromAPI(t *testing.T) {
 		{"critical only", axonopsClient.MetricAlertRule{WarningValue: 70, CriticalValue: 90, CriticalValueActive: true}, false, true},
 		{"warning only", axonopsClient.MetricAlertRule{WarningValue: 70, CriticalValue: 90, WarningValueActive: true}, true, false},
 		{"both", axonopsClient.MetricAlertRule{WarningValue: 70, CriticalValue: 90, WarningValueActive: true, CriticalValueActive: true}, true, true},
+		{"warning flag set, equal values", axonopsClient.MetricAlertRule{WarningValue: 90, CriticalValue: 90, WarningValueActive: true, CriticalValueActive: true}, false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -55,5 +56,13 @@ func TestResolveThresholdFlags(t *testing.T) {
 					d.WarningEnabled.ValueBool(), d.CriticalEnabled.ValueBool(), tt.wantWarning, tt.wantCritical)
 			}
 		})
+	}
+}
+
+func TestEffectiveSegmentTimeout(t *testing.T) {
+	for in, want := range map[string]string{"": "2h", "0s": "2h", "0m": "2h", "2h": "2h", "90m": "90m"} {
+		if got := effectiveSegmentTimeout(in); got != want {
+			t.Errorf("effectiveSegmentTimeout(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

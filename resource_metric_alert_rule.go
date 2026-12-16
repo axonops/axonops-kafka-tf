@@ -16,7 +16,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -176,14 +175,14 @@ func (r *metricAlertRuleResource) Schema(ctx context.Context, req resource.Schem
 			"warning_enabled": schema.BoolAttribute{
 				Optional:      true,
 				Computed:      true,
-				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
-				Description:   "Whether the warning threshold is evaluated. Set false for a critical-only alert. When unset, defaults to true, or to false when warning_value equals critical_value, because the server never evaluates a warning threshold equal to the critical one.",
+				PlanModifiers: []planmodifier.Bool{warningEnabledDefault{}},
+				Description:   "Whether the warning threshold is evaluated. Set false for a critical-only alert. When unset, defaults to true, or to false when warning_value equals critical_value, because the server never evaluates a warning threshold equal to the critical one. Cannot be true when the two values are equal.",
 			},
 			"critical_enabled": schema.BoolAttribute{
-				Optional:      true,
-				Computed:      true,
-				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
-				Description:   "Whether the critical threshold is evaluated. Set false for a warning-only alert. Defaults to true. At least one of warning_enabled and critical_enabled must be true.",
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(true),
+				Description: "Whether the critical threshold is evaluated. Set false for a warning-only alert. Defaults to true. At least one of warning_enabled and critical_enabled must be true.",
 			},
 			"duration": schema.StringAttribute{
 				Required:    true,
@@ -498,25 +497,65 @@ func (r *metricAlertRuleResource) reverseLookupDashboardChart(ctx context.Contex
 	return "", "", fmt.Errorf("could not find dashboard/chart for correlation ID %q", correlationId)
 }
 
-// ValidateConfig rejects turning off both thresholds: the server treats a
-// rule with neither threshold active as having both active.
+// ValidateConfig rejects threshold flags the server would not honour (see
+// thresholdFlagsFromAPI): both thresholds off, and a warning threshold on
+// when it equals the critical one, which the server never evaluates.
 func (r *metricAlertRuleResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var warning, critical types.Bool
+	var warningValue, criticalValue types.Float64
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("warning_enabled"), &warning)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("critical_enabled"), &critical)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("warning_value"), &warningValue)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("critical_value"), &criticalValue)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	isFalse := func(b types.Bool) bool { return !b.IsNull() && !b.IsUnknown() && !b.ValueBool() }
-	if isFalse(warning) && isFalse(critical) {
+	known := func(b types.Bool) bool { return !b.IsNull() && !b.IsUnknown() }
+	valuesEqual := !warningValue.IsNull() && !warningValue.IsUnknown() &&
+		!criticalValue.IsNull() && !criticalValue.IsUnknown() &&
+		warningValue.ValueFloat64() == criticalValue.ValueFloat64()
+
+	if known(warning) && warning.ValueBool() && valuesEqual {
+		resp.Diagnostics.AddAttributeError(path.Root("warning_enabled"), "Warning Threshold Not Evaluated",
+			"warning_enabled cannot be true when warning_value equals critical_value: the server never evaluates a warning threshold equal to the critical one.")
+		return
+	}
+	// With equal values an unset warning_enabled defaults to false.
+	warningOff := (known(warning) && !warning.ValueBool()) || (warning.IsNull() && valuesEqual)
+	if warningOff && known(critical) && !critical.ValueBool() {
 		resp.Diagnostics.AddAttributeError(path.Root("critical_enabled"), "No Threshold Enabled",
-			"At least one of warning_enabled and critical_enabled must be true.")
+			"At least one threshold must be evaluated: set critical_enabled to true, or warning_enabled to true with warning_value different from critical_value.")
 	}
 }
 
-// resolveThresholdFlags fills unset threshold flags with the server's
-// defaults (MetricRule.ActiveThresholds): both active, except a warning
-// threshold equal to the critical one.
+// warningEnabledDefault plans an unset warning_enabled from the planned
+// threshold values on every plan, rather than reusing the value in state:
+// true, unless warning_value equals critical_value.
+type warningEnabledDefault struct{}
+
+func (warningEnabledDefault) Description(context.Context) string {
+	return "Defaults to true, or false when warning_value equals critical_value."
+}
+
+func (m warningEnabledDefault) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (warningEnabledDefault) PlanModifyBool(ctx context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
+	if !req.ConfigValue.IsNull() {
+		return
+	}
+	var warningValue, criticalValue types.Float64
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("warning_value"), &warningValue)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("critical_value"), &criticalValue)...)
+	if resp.Diagnostics.HasError() || warningValue.IsUnknown() || criticalValue.IsUnknown() {
+		return
+	}
+	resp.PlanValue = types.BoolValue(warningValue.ValueFloat64() != criticalValue.ValueFloat64())
+}
+
+// resolveThresholdFlags fills any flag still unknown at apply time (when a
+// threshold value was unknown at plan time) with the server's defaults.
 func resolveThresholdFlags(data *metricAlertRuleResourceData) {
 	if data.CriticalEnabled.IsNull() || data.CriticalEnabled.IsUnknown() {
 		data.CriticalEnabled = types.BoolValue(true)
@@ -526,14 +565,19 @@ func resolveThresholdFlags(data *metricAlertRuleResourceData) {
 	}
 }
 
-// thresholdFlagsFromAPI returns a stored rule's threshold flags. Rules saved
-// before the flags existed, or by an older provider, have neither set, which
-// the server treats as the defaults.
+// thresholdFlagsFromAPI returns the thresholds the server evaluates for a
+// stored rule, as MetricRule.ActiveThresholds does: a rule with neither flag
+// set (saved before the flags existed, or by an older provider) uses both,
+// and a warning threshold equal to the critical one is never used.
 func thresholdFlagsFromAPI(rule *axonopsClient.MetricAlertRule) (warning, critical bool) {
-	if !rule.WarningValueActive && !rule.CriticalValueActive {
-		return rule.WarningValue != rule.CriticalValue, true
+	warning, critical = rule.WarningValueActive, rule.CriticalValueActive
+	if !warning && !critical {
+		warning, critical = true, true
 	}
-	return rule.WarningValueActive, rule.CriticalValueActive
+	if rule.WarningValue == rule.CriticalValue {
+		warning = false
+	}
+	return warning, critical
 }
 
 func (r *metricAlertRuleResource) buildRule(ctx context.Context, data *metricAlertRuleResourceData, filters []axonopsClient.MetricAlertFilter) axonopsClient.MetricAlertRule {
