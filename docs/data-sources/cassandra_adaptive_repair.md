@@ -59,8 +59,13 @@ data "axonops_cassandra_adaptive_repair" "dse" {
 - `filter_twcs_tables` (Boolean) Whether TWCS tables are excluded.
 - `gc_grace_threshold` (Number) GC grace period threshold in seconds.
 - `max_concurrent_segments` (Number) Maximum number of adaptive repair segments in flight. Null when auto-calculated from cluster topology. Requires AxonOps Server 2.0.41 or later.
+- `max_segments_per_table` (Number) Maximum number of repair segments a single table is split into.
+- `optimise_streams` (Boolean) Whether repairs use Cassandra's optimised streaming.
 - `parallelism` (Number, Deprecated) Deprecated: use max_concurrent_segments. Number of tables to repair concurrently.
+- `paxos_only` (Boolean) Whether repairs cover only the Paxos (lightweight transaction) state.
 - `repair_ahead_of_schedule` (Boolean) Whether tables ahead of schedule may use spare repair slots. Requires AxonOps Server 2.0.41 or later.
 - `segment_retries` (Number) Maximum retry attempts per segment.
 - `segment_target_size_mb` (Number) Target segment size in MB.
+- `segment_timeout` (String) How long a single repair segment may run before it is retried, such as "2h".
 - `segments_per_vnode` (Number) Number of segments per vnode.
+- `skip_paxos` (Boolean) Whether repairs skip the Paxos (lightweight transaction) state repair.

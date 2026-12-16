@@ -78,7 +78,7 @@ The AxonOps API has no in-place update endpoint for backup schedules. `Update` t
 - `nodes` (List of String) Specific node IDs to backup. Empty means all nodes.
 - `remote` (Boolean) Whether to enable remote backup. Default: false
 - `remote_config` (String, Sensitive) Remote storage configuration as key=value pairs separated by newlines.
-- `remote_path` (String) Path on the remote storage.
+- `remote_path` (String) Base path on the remote storage. Required when remote is true.
 - `remote_retention` (String) Remote backup retention duration. Default: 60d
 - `remote_type` (String) Remote storage type: s3, sftp, azure.
 - `schedule` (Boolean) Whether scheduling is enabled. Default: true

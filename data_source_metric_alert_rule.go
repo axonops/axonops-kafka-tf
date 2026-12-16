@@ -82,6 +82,14 @@ func (d *metricAlertRuleDataSource) Schema(ctx context.Context, req datasource.S
 				Computed:    true,
 				Description: "Critical threshold value.",
 			},
+			"warning_enabled": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether the warning threshold is evaluated.",
+			},
+			"critical_enabled": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether the critical threshold is evaluated.",
+			},
 			"duration": schema.StringAttribute{
 				Computed:    true,
 				Description: "Duration before triggering.",
@@ -198,30 +206,32 @@ func (d *metricAlertRuleDataSource) Schema(ctx context.Context, req datasource.S
 }
 
 type metricAlertRuleDataSourceData struct {
-	ClusterName   types.String  `tfsdk:"cluster_name"`
-	ClusterType   types.String  `tfsdk:"cluster_type"`
-	ID            types.String  `tfsdk:"id"`
-	Name          types.String  `tfsdk:"name"`
-	Metric        types.String  `tfsdk:"metric"`
-	Operator      types.String  `tfsdk:"operator"`
-	WarningValue  types.Float64 `tfsdk:"warning_value"`
-	CriticalValue types.Float64 `tfsdk:"critical_value"`
-	Duration      types.String  `tfsdk:"duration"`
-	Dashboard     types.String  `tfsdk:"dashboard"`
-	Chart         types.String  `tfsdk:"chart"`
-	CorrelationId types.String  `tfsdk:"correlation_id"`
-	Annotations   types.Object  `tfsdk:"annotations"`
-	Integrations  types.Object  `tfsdk:"integrations"`
-	Dc            types.List    `tfsdk:"dc"`
-	Rack          types.List    `tfsdk:"rack"`
-	HostId        types.List    `tfsdk:"host_id"`
-	Scope         types.List    `tfsdk:"scope"`
-	Keyspace      types.List    `tfsdk:"keyspace"`
-	Percentile    types.List    `tfsdk:"percentile"`
-	Consistency   types.List    `tfsdk:"consistency"`
-	Topic         types.List    `tfsdk:"topic"`
-	GroupId       types.List    `tfsdk:"group_id"`
-	GroupBy       types.List    `tfsdk:"group_by"`
+	ClusterName     types.String  `tfsdk:"cluster_name"`
+	ClusterType     types.String  `tfsdk:"cluster_type"`
+	ID              types.String  `tfsdk:"id"`
+	Name            types.String  `tfsdk:"name"`
+	Metric          types.String  `tfsdk:"metric"`
+	Operator        types.String  `tfsdk:"operator"`
+	WarningValue    types.Float64 `tfsdk:"warning_value"`
+	CriticalValue   types.Float64 `tfsdk:"critical_value"`
+	WarningEnabled  types.Bool    `tfsdk:"warning_enabled"`
+	CriticalEnabled types.Bool    `tfsdk:"critical_enabled"`
+	Duration        types.String  `tfsdk:"duration"`
+	Dashboard       types.String  `tfsdk:"dashboard"`
+	Chart           types.String  `tfsdk:"chart"`
+	CorrelationId   types.String  `tfsdk:"correlation_id"`
+	Annotations     types.Object  `tfsdk:"annotations"`
+	Integrations    types.Object  `tfsdk:"integrations"`
+	Dc              types.List    `tfsdk:"dc"`
+	Rack            types.List    `tfsdk:"rack"`
+	HostId          types.List    `tfsdk:"host_id"`
+	Scope           types.List    `tfsdk:"scope"`
+	Keyspace        types.List    `tfsdk:"keyspace"`
+	Percentile      types.List    `tfsdk:"percentile"`
+	Consistency     types.List    `tfsdk:"consistency"`
+	Topic           types.List    `tfsdk:"topic"`
+	GroupId         types.List    `tfsdk:"group_id"`
+	GroupBy         types.List    `tfsdk:"group_by"`
 }
 
 // duplicated from resource file per codebase convention (each file is self-contained)
@@ -300,6 +310,9 @@ func (d *metricAlertRuleDataSource) Read(ctx context.Context, req datasource.Rea
 	data.Metric = types.StringValue(stripExprSuffix(found.Expr))
 	data.Operator = types.StringValue(found.Operator)
 	data.WarningValue = types.Float64Value(found.WarningValue)
+	warningEnabled, criticalEnabled := thresholdFlagsFromAPI(found)
+	data.WarningEnabled = types.BoolValue(warningEnabled)
+	data.CriticalEnabled = types.BoolValue(criticalEnabled)
 	data.CriticalValue = types.Float64Value(found.CriticalValue)
 	data.Duration = types.StringValue(found.For)
 	data.CorrelationId = types.StringValue(found.CorrelationId)

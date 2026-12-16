@@ -1232,6 +1232,13 @@ type AdaptiveRepairSettings struct {
 	SegmentRetries        int      `json:"SegmentRetries"`
 	SegmentsPerVnode      int      `json:"SegmentsPerVnode,omitempty"`
 	SegmentTargetSizeMB   int      `json:"SegmentTargetSizeMB,omitempty"`
+	SkipPaxos             bool     `json:"SkipPaxos"`
+	PaxosOnly             bool     `json:"PaxosOnly"`
+	OptimiseStreams       bool     `json:"OptimiseStreams"`
+	MaxSegmentsPerTable   int      `json:"MaxSegmentsPerTable,omitempty"`
+	// SegmentTimeout is a single-unit AxonOps duration such as "2h". The
+	// server returns it in the largest whole unit (120m comes back as 2h).
+	SegmentTimeout string `json:"SegmentTimeout,omitempty"`
 }
 
 func (c *AxonopsHttpClient) GetCassandraAdaptiveRepair(ctx context.Context, clusterType, clusterName string) (*AdaptiveRepairSettings, error) {
@@ -1496,19 +1503,24 @@ func (c *AxonopsHttpClient) DeleteCassandraBackup(ctx context.Context, clusterTy
 // Metric Alert Rule types and methods
 
 type MetricAlertRule struct {
-	ID            string                  `json:"id"`
-	IsWidget      bool                    `json:"isWidget"`
-	Alert         string                  `json:"alert"`
-	For           string                  `json:"for"`
-	Operator      string                  `json:"operator"`
-	WarningValue  float64                 `json:"warningValue"`
-	CriticalValue float64                 `json:"criticalValue"`
-	Expr          string                  `json:"expr"`
-	WidgetTitle   string                  `json:"widgetTitle,omitempty"`
-	CorrelationId string                  `json:"correlationId,omitempty"`
-	Annotations   MetricAlertAnnotations  `json:"annotations"`
-	Filters       []MetricAlertFilter     `json:"filters,omitempty"`
-	Integrations  MetricAlertIntegrations `json:"integrations"`
+	ID            string  `json:"id"`
+	IsWidget      bool    `json:"isWidget"`
+	Alert         string  `json:"alert"`
+	For           string  `json:"for"`
+	Operator      string  `json:"operator"`
+	WarningValue  float64 `json:"warningValue"`
+	CriticalValue float64 `json:"criticalValue"`
+	// WarningValueActive and CriticalValueActive select which thresholds the
+	// server evaluates. A rule with neither set is treated as having both set,
+	// and a warning threshold equal to the critical one is never evaluated.
+	WarningValueActive  bool                    `json:"warningValueActive"`
+	CriticalValueActive bool                    `json:"criticalValueActive"`
+	Expr                string                  `json:"expr"`
+	WidgetTitle         string                  `json:"widgetTitle,omitempty"`
+	CorrelationId       string                  `json:"correlationId,omitempty"`
+	Annotations         MetricAlertAnnotations  `json:"annotations"`
+	Filters             []MetricAlertFilter     `json:"filters,omitempty"`
+	Integrations        MetricAlertIntegrations `json:"integrations"`
 }
 
 type MetricAlertAnnotations struct {

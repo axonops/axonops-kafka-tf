@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -66,6 +67,33 @@ resource "axonops_cassandra_backup" "b" {
 		Steps: []resource.TestStep{
 			{Config: config},
 			{Config: config, PlanOnly: true},
+		},
+	})
+}
+
+// TestAccCassandraBackup_remoteRequiresPath checks that a remote backup
+// without remote_path fails at plan time rather than with the server's 400.
+func TestAccCassandraBackup_remoteRequiresPath(t *testing.T) {
+	srv := newAccTestServer(t)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: testAccProviderConfig(srv.URL()) + `
+resource "axonops_cassandra_backup" "b" {
+  cluster_name    = "ccluster"
+  cluster_type    = "cassandra"
+  tag             = "remote"
+  local_retention = "3d"
+  datacenters     = ["dc1"]
+  remote          = true
+  remote_type     = "s3"
+}
+`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`remote_path is required when remote is true`),
+			},
 		},
 	})
 }

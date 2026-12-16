@@ -23,6 +23,7 @@ import (
 
 var _ resource.Resource = (*cassandraAdaptiveRepairResource)(nil)
 var _ resource.ResourceWithImportState = (*cassandraAdaptiveRepairResource)(nil)
+var _ resource.ResourceWithValidateConfig = (*cassandraAdaptiveRepairResource)(nil)
 
 type cassandraAdaptiveRepairResource struct {
 	client *axonopsClient.AxonopsHttpClient
@@ -134,6 +135,38 @@ func (r *cassandraAdaptiveRepairResource) Schema(ctx context.Context, req resour
 				Description: "Target segment size in MB. Default: 1024",
 				Validators:  []validator.Int64{int64validator.AtLeast(1)},
 			},
+			"max_segments_per_table": schema.Int64Attribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     int64default.StaticInt64(131072),
+				Description: "Maximum number of repair segments a single table is split into. Default: 131072",
+				Validators:  []validator.Int64{int64validator.AtLeast(1)},
+			},
+			"segment_timeout": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString("2h"),
+				Description: "How long a single repair segment may run before it is treated as failed and retried, as a single-unit duration such as \"90m\" or \"2h\". Default: 2h",
+				Validators:  []validator.String{singleUnitDurationValidator()},
+			},
+			"skip_paxos": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "When true, repairs skip the Paxos (lightweight transaction) state repair. Cannot be combined with paxos_only. Default: false",
+			},
+			"paxos_only": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "When true, repairs cover only the Paxos (lightweight transaction) state, not table data. Cannot be combined with skip_paxos. Default: false",
+			},
+			"optimise_streams": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "When true, repairs use Cassandra's optimised streaming, which streams each range from a single replica instead of all of them. Default: false",
+			},
 		},
 	}
 }
@@ -151,6 +184,45 @@ type cassandraAdaptiveRepairResourceData struct {
 	SegmentRetries        types.Int64  `tfsdk:"segment_retries"`
 	SegmentsPerVnode      types.Int64  `tfsdk:"segments_per_vnode"`
 	SegmentTargetSizeMB   types.Int64  `tfsdk:"segment_target_size_mb"`
+	MaxSegmentsPerTable   types.Int64  `tfsdk:"max_segments_per_table"`
+	SegmentTimeout        types.String `tfsdk:"segment_timeout"`
+	SkipPaxos             types.Bool   `tfsdk:"skip_paxos"`
+	PaxosOnly             types.Bool   `tfsdk:"paxos_only"`
+	OptimiseStreams       types.Bool   `tfsdk:"optimise_streams"`
+}
+
+// ValidateConfig rejects skip_paxos together with paxos_only, which ask for
+// opposite repairs.
+func (r *cassandraAdaptiveRepairResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var skipPaxos, paxosOnly types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("skip_paxos"), &skipPaxos)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("paxos_only"), &paxosOnly)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if skipPaxos.ValueBool() && paxosOnly.ValueBool() {
+		resp.Diagnostics.AddAttributeError(path.Root("paxos_only"), "Conflicting Paxos Settings",
+			"skip_paxos and paxos_only cannot both be true.")
+	}
+}
+
+// setAdaptiveRepairExtras copies the segment and Paxos settings into the request.
+func setAdaptiveRepairExtras(settings *axonopsClient.AdaptiveRepairSettings, data *cassandraAdaptiveRepairResourceData) {
+	settings.MaxSegmentsPerTable = int(data.MaxSegmentsPerTable.ValueInt64())
+	settings.SegmentTimeout = data.SegmentTimeout.ValueString()
+	settings.SkipPaxos = data.SkipPaxos.ValueBool()
+	settings.PaxosOnly = data.PaxosOnly.ValueBool()
+	settings.OptimiseStreams = data.OptimiseStreams.ValueBool()
+}
+
+// readAdaptiveRepairExtras copies the segment and Paxos settings from the API,
+// keeping the configured spelling of segment_timeout when it is equivalent.
+func readAdaptiveRepairExtras(data *cassandraAdaptiveRepairResourceData, settings *axonopsClient.AdaptiveRepairSettings) {
+	data.MaxSegmentsPerTable = types.Int64Value(int64(settings.MaxSegmentsPerTable))
+	data.SegmentTimeout = types.StringValue(preferPriorDuration(data.SegmentTimeout.ValueString(), settings.SegmentTimeout))
+	data.SkipPaxos = types.BoolValue(settings.SkipPaxos)
+	data.PaxosOnly = types.BoolValue(settings.PaxosOnly)
+	data.OptimiseStreams = types.BoolValue(settings.OptimiseStreams)
 }
 
 func (r *cassandraAdaptiveRepairResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -189,6 +261,7 @@ func (r *cassandraAdaptiveRepairResource) Create(ctx context.Context, req resour
 		SegmentsPerVnode:      int(data.SegmentsPerVnode.ValueInt64()),
 		SegmentTargetSizeMB:   int(data.SegmentTargetSizeMB.ValueInt64()),
 	}
+	setAdaptiveRepairExtras(&settings, &data)
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
 	if err != nil {
@@ -222,6 +295,9 @@ func (r *cassandraAdaptiveRepairResource) confirmSettings(ctx context.Context, c
 			got.GcGraceThreshold == want.GcGraceThreshold &&
 			got.FilterTWCSTables == want.FilterTWCSTables &&
 			got.SegmentRetries == want.SegmentRetries &&
+			got.SkipPaxos == want.SkipPaxos &&
+			got.PaxosOnly == want.PaxosOnly &&
+			got.OptimiseStreams == want.OptimiseStreams &&
 			maxConcMatch, nil
 	})
 	return err
@@ -255,6 +331,7 @@ func (r *cassandraAdaptiveRepairResource) Read(ctx context.Context, req resource
 	data.SegmentRetries = types.Int64Value(int64(settings.SegmentRetries))
 	data.SegmentsPerVnode = types.Int64Value(int64(settings.SegmentsPerVnode))
 	data.SegmentTargetSizeMB = types.Int64Value(int64(settings.SegmentTargetSizeMB))
+	readAdaptiveRepairExtras(&data, settings)
 
 	if settings.BlacklistedTables == nil {
 		settings.BlacklistedTables = []string{}
@@ -302,6 +379,7 @@ func (r *cassandraAdaptiveRepairResource) Update(ctx context.Context, req resour
 		SegmentsPerVnode:      int(data.SegmentsPerVnode.ValueInt64()),
 		SegmentTargetSizeMB:   int(data.SegmentTargetSizeMB.ValueInt64()),
 	}
+	setAdaptiveRepairExtras(&settings, &data)
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
 	if err != nil {
@@ -341,6 +419,8 @@ func (r *cassandraAdaptiveRepairResource) Delete(ctx context.Context, req resour
 		SegmentRetries:        3,
 		SegmentsPerVnode:      1,
 		SegmentTargetSizeMB:   1024,
+		MaxSegmentsPerTable:   131072,
+		SegmentTimeout:        "2h",
 	}
 
 	err := r.client.UpdateCassandraAdaptiveRepair(ctx, data.ClusterType.ValueString(), data.ClusterName.ValueString(), settings)
@@ -388,6 +468,11 @@ func (r *cassandraAdaptiveRepairResource) ImportState(ctx context.Context, req r
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_retries"), int64(settings.SegmentRetries))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segments_per_vnode"), int64(settings.SegmentsPerVnode))...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_target_size_mb"), int64(settings.SegmentTargetSizeMB))...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("max_segments_per_table"), int64(settings.MaxSegmentsPerTable))...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("segment_timeout"), settings.SegmentTimeout)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("skip_paxos"), settings.SkipPaxos)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("paxos_only"), settings.PaxosOnly)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("optimise_streams"), settings.OptimiseStreams)...)
 
 	blacklisted := settings.BlacklistedTables
 	if blacklisted == nil {

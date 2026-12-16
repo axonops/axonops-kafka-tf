@@ -75,6 +75,26 @@ func (d *cassandraAdaptiveRepairDataSource) Schema(ctx context.Context, req data
 				Computed:    true,
 				Description: "Whether tables ahead of schedule may use spare repair slots. Requires AxonOps Server 2.0.41 or later.",
 			},
+			"max_segments_per_table": schema.Int64Attribute{
+				Computed:    true,
+				Description: "Maximum number of repair segments a single table is split into.",
+			},
+			"segment_timeout": schema.StringAttribute{
+				Computed:    true,
+				Description: "How long a single repair segment may run before it is retried, such as \"2h\".",
+			},
+			"skip_paxos": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether repairs skip the Paxos (lightweight transaction) state repair.",
+			},
+			"paxos_only": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether repairs cover only the Paxos (lightweight transaction) state.",
+			},
+			"optimise_streams": schema.BoolAttribute{
+				Computed:    true,
+				Description: "Whether repairs use Cassandra's optimised streaming.",
+			},
 			"gc_grace_threshold": schema.Int64Attribute{
 				Computed:    true,
 				Description: "GC grace period threshold in seconds.",
@@ -111,6 +131,11 @@ type cassandraAdaptiveRepairDataSourceData struct {
 	Parallelism           types.Int64  `tfsdk:"parallelism"`
 	MaxConcurrentSegments types.Int64  `tfsdk:"max_concurrent_segments"`
 	RepairAheadOfSchedule types.Bool   `tfsdk:"repair_ahead_of_schedule"`
+	MaxSegmentsPerTable   types.Int64  `tfsdk:"max_segments_per_table"`
+	SegmentTimeout        types.String `tfsdk:"segment_timeout"`
+	SkipPaxos             types.Bool   `tfsdk:"skip_paxos"`
+	PaxosOnly             types.Bool   `tfsdk:"paxos_only"`
+	OptimiseStreams       types.Bool   `tfsdk:"optimise_streams"`
 	GcGraceThreshold      types.Int64  `tfsdk:"gc_grace_threshold"`
 	BlacklistedTables     types.List   `tfsdk:"blacklisted_tables"`
 	FilterTwcsTables      types.Bool   `tfsdk:"filter_twcs_tables"`
@@ -148,6 +173,11 @@ func (d *cassandraAdaptiveRepairDataSource) Read(ctx context.Context, req dataso
 		data.MaxConcurrentSegments = types.Int64Value(int64(settings.MaxConcurrentSegments))
 	}
 	data.RepairAheadOfSchedule = types.BoolValue(settings.RepairAheadOfSchedule)
+	data.MaxSegmentsPerTable = types.Int64Value(int64(settings.MaxSegmentsPerTable))
+	data.SegmentTimeout = types.StringValue(settings.SegmentTimeout)
+	data.SkipPaxos = types.BoolValue(settings.SkipPaxos)
+	data.PaxosOnly = types.BoolValue(settings.PaxosOnly)
+	data.OptimiseStreams = types.BoolValue(settings.OptimiseStreams)
 	data.GcGraceThreshold = types.Int64Value(int64(settings.GcGraceThreshold))
 	data.FilterTwcsTables = types.BoolValue(settings.FilterTWCSTables)
 	data.SegmentRetries = types.Int64Value(int64(settings.SegmentRetries))

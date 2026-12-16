@@ -60,6 +60,7 @@ output "alert_operator" {
 - `chart` (String) The title of the chart (panel) within the dashboard for this alert.
 - `consistency` (List of String) Consistency level filters.
 - `correlation_id` (String) Correlation ID linking this alert to a dashboard widget.
+- `critical_enabled` (Boolean) Whether the critical threshold is evaluated.
 - `critical_value` (Number) Critical threshold value.
 - `dashboard` (String) The name of the dashboard containing the chart for this alert.
 - `dc` (List of String) Datacenter filters.
@@ -76,6 +77,7 @@ output "alert_operator" {
 - `rack` (List of String) Rack filters.
 - `scope` (List of String) Scope filters.
 - `topic` (List of String) Kafka topic filters.
+- `warning_enabled` (Boolean) Whether the warning threshold is evaluated.
 - `warning_value` (Number) Warning threshold value.
 
 <a id="nestedatt--annotations"></a>

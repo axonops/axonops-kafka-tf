@@ -88,6 +88,7 @@ resource "axonops_metric_alert_rule" "under_replicated" {
 
 - `annotations` (Attributes) Alert rule annotations (summary, description, widget URL). (see [below for nested schema](#nestedatt--annotations))
 - `consistency` (List of String) Cassandra consistency level filters.
+- `critical_enabled` (Boolean) Whether the critical threshold is evaluated. Set false for a warning-only alert. Defaults to true. At least one of warning_enabled and critical_enabled must be true.
 - `dc` (List of String) Datacenter filters.
 - `group_by` (List of String) Group by fields (e.g., dc, host_id, rack, scope).
 - `group_id` (List of String) Kafka consumer group ID filters.
@@ -99,6 +100,7 @@ resource "axonops_metric_alert_rule" "under_replicated" {
 - `rack` (List of String) Rack filters.
 - `scope` (List of String) Scope filters.
 - `topic` (List of String) Kafka topic filters.
+- `warning_enabled` (Boolean) Whether the warning threshold is evaluated. Set false for a critical-only alert. When unset, defaults to true, or to false when warning_value equals critical_value, because the server never evaluates a warning threshold equal to the critical one.
 
 ### Read-Only
 

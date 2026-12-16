@@ -61,11 +61,16 @@ resource "axonops_cassandra_adaptive_repair" "with_exclusions" {
 - `filter_twcs_tables` (Boolean) Whether to exclude TWCS (TimeWindowCompactionStrategy) tables. Default: true
 - `gc_grace_threshold` (Number) GC grace period threshold in seconds. Default: 86400
 - `max_concurrent_segments` (Number) Maximum number of adaptive repair segments in flight across the cluster. When unset, the server auto-calculates the limit from the cluster topology. Requires AxonOps Server 2.0.41 or later.
+- `max_segments_per_table` (Number) Maximum number of repair segments a single table is split into. Default: 131072
+- `optimise_streams` (Boolean) When true, repairs use Cassandra's optimised streaming, which streams each range from a single replica instead of all of them. Default: false
 - `parallelism` (Number, Deprecated) Deprecated: use max_concurrent_segments. Number of tables to repair concurrently. Default: 10
+- `paxos_only` (Boolean) When true, repairs cover only the Paxos (lightweight transaction) state, not table data. Cannot be combined with skip_paxos. Default: false
 - `repair_ahead_of_schedule` (Boolean) When true, tables that are ahead of their repair schedule may use spare repair slots. Normally disabled. Default: false. Requires AxonOps Server 2.0.41 or later.
 - `segment_retries` (Number) Maximum retry attempts per segment. Default: 3
 - `segment_target_size_mb` (Number) Target segment size in MB. Default: 1024
+- `segment_timeout` (String) How long a single repair segment may run before it is treated as failed and retried, as a single-unit duration such as "90m" or "2h". Default: 2h
 - `segments_per_vnode` (Number) Number of segments per vnode. Default: 1
+- `skip_paxos` (Boolean) When true, repairs skip the Paxos (lightweight transaction) state repair. Cannot be combined with paxos_only. Default: false
 
 ## Import
 

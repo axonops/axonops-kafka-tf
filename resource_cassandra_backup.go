@@ -25,6 +25,7 @@ import (
 
 var _ resource.Resource = (*cassandraBackupResource)(nil)
 var _ resource.ResourceWithImportState = (*cassandraBackupResource)(nil)
+var _ resource.ResourceWithValidateConfig = (*cassandraBackupResource)(nil)
 
 type cassandraBackupResource struct {
 	client *axonopsClient.AxonopsHttpClient
@@ -49,6 +50,23 @@ func (r *cassandraBackupResource) Configure(ctx context.Context, req resource.Co
 	}
 
 	r.client = client
+}
+
+// ValidateConfig requires remote_path for remote backups, which the AxonOps
+// server otherwise refuses with "Base Remote Path is required when remote
+// storage is enabled".
+func (r *cassandraBackupResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var remote types.Bool
+	var remotePath types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("remote"), &remote)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("remote_path"), &remotePath)...)
+	if resp.Diagnostics.HasError() || !remote.ValueBool() || remotePath.IsUnknown() {
+		return
+	}
+	if strings.TrimSpace(remotePath.ValueString()) == "" {
+		resp.Diagnostics.AddAttributeError(path.Root("remote_path"), "Missing Remote Path",
+			"remote_path is required when remote is true.")
+	}
 }
 
 func (r *cassandraBackupResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -116,7 +134,7 @@ func (r *cassandraBackupResource) Schema(ctx context.Context, req resource.Schem
 			},
 			"remote_path": schema.StringAttribute{
 				Optional:    true,
-				Description: "Path on the remote storage.",
+				Description: "Base path on the remote storage. Required when remote is true.",
 			},
 			"remote_retention": schema.StringAttribute{
 				Optional:    true,

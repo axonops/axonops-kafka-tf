@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -28,6 +29,7 @@ import (
 
 var _ resource.Resource = (*metricAlertRuleResource)(nil)
 var _ resource.ResourceWithImportState = (*metricAlertRuleResource)(nil)
+var _ resource.ResourceWithValidateConfig = (*metricAlertRuleResource)(nil)
 
 // validAlertOperators lists the comparison operators accepted for alert rule
 // thresholds.
@@ -170,6 +172,18 @@ func (r *metricAlertRuleResource) Schema(ctx context.Context, req resource.Schem
 			"critical_value": schema.Float64Attribute{
 				Required:    true,
 				Description: "Critical threshold value.",
+			},
+			"warning_enabled": schema.BoolAttribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				Description:   "Whether the warning threshold is evaluated. Set false for a critical-only alert. When unset, defaults to true, or to false when warning_value equals critical_value, because the server never evaluates a warning threshold equal to the critical one.",
+			},
+			"critical_enabled": schema.BoolAttribute{
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
+				Description:   "Whether the critical threshold is evaluated. Set false for a warning-only alert. Defaults to true. At least one of warning_enabled and critical_enabled must be true.",
 			},
 			"duration": schema.StringAttribute{
 				Required:    true,
@@ -324,30 +338,32 @@ func (r *metricAlertRuleResource) Schema(ctx context.Context, req resource.Schem
 }
 
 type metricAlertRuleResourceData struct {
-	ClusterName   types.String  `tfsdk:"cluster_name"`
-	ClusterType   types.String  `tfsdk:"cluster_type"`
-	ID            types.String  `tfsdk:"id"`
-	Name          types.String  `tfsdk:"name"`
-	Metric        types.String  `tfsdk:"metric"`
-	Operator      types.String  `tfsdk:"operator"`
-	WarningValue  types.Float64 `tfsdk:"warning_value"`
-	CriticalValue types.Float64 `tfsdk:"critical_value"`
-	Duration      types.String  `tfsdk:"duration"`
-	Dashboard     types.String  `tfsdk:"dashboard"`
-	Chart         types.String  `tfsdk:"chart"`
-	CorrelationId types.String  `tfsdk:"correlation_id"`
-	Annotations   types.Object  `tfsdk:"annotations"`
-	Integrations  types.Object  `tfsdk:"integrations"`
-	Dc            types.List    `tfsdk:"dc"`
-	Rack          types.List    `tfsdk:"rack"`
-	HostId        types.List    `tfsdk:"host_id"`
-	Scope         types.List    `tfsdk:"scope"`
-	Keyspace      types.List    `tfsdk:"keyspace"`
-	Percentile    types.List    `tfsdk:"percentile"`
-	Consistency   types.List    `tfsdk:"consistency"`
-	Topic         types.List    `tfsdk:"topic"`
-	GroupId       types.List    `tfsdk:"group_id"`
-	GroupBy       types.List    `tfsdk:"group_by"`
+	ClusterName     types.String  `tfsdk:"cluster_name"`
+	ClusterType     types.String  `tfsdk:"cluster_type"`
+	ID              types.String  `tfsdk:"id"`
+	Name            types.String  `tfsdk:"name"`
+	Metric          types.String  `tfsdk:"metric"`
+	Operator        types.String  `tfsdk:"operator"`
+	WarningValue    types.Float64 `tfsdk:"warning_value"`
+	CriticalValue   types.Float64 `tfsdk:"critical_value"`
+	WarningEnabled  types.Bool    `tfsdk:"warning_enabled"`
+	CriticalEnabled types.Bool    `tfsdk:"critical_enabled"`
+	Duration        types.String  `tfsdk:"duration"`
+	Dashboard       types.String  `tfsdk:"dashboard"`
+	Chart           types.String  `tfsdk:"chart"`
+	CorrelationId   types.String  `tfsdk:"correlation_id"`
+	Annotations     types.Object  `tfsdk:"annotations"`
+	Integrations    types.Object  `tfsdk:"integrations"`
+	Dc              types.List    `tfsdk:"dc"`
+	Rack            types.List    `tfsdk:"rack"`
+	HostId          types.List    `tfsdk:"host_id"`
+	Scope           types.List    `tfsdk:"scope"`
+	Keyspace        types.List    `tfsdk:"keyspace"`
+	Percentile      types.List    `tfsdk:"percentile"`
+	Consistency     types.List    `tfsdk:"consistency"`
+	Topic           types.List    `tfsdk:"topic"`
+	GroupId         types.List    `tfsdk:"group_id"`
+	GroupBy         types.List    `tfsdk:"group_by"`
 }
 
 func (r *metricAlertRuleResource) buildFilters(ctx context.Context, data *metricAlertRuleResourceData) []axonopsClient.MetricAlertFilter {
@@ -482,6 +498,44 @@ func (r *metricAlertRuleResource) reverseLookupDashboardChart(ctx context.Contex
 	return "", "", fmt.Errorf("could not find dashboard/chart for correlation ID %q", correlationId)
 }
 
+// ValidateConfig rejects turning off both thresholds: the server treats a
+// rule with neither threshold active as having both active.
+func (r *metricAlertRuleResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var warning, critical types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("warning_enabled"), &warning)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("critical_enabled"), &critical)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	isFalse := func(b types.Bool) bool { return !b.IsNull() && !b.IsUnknown() && !b.ValueBool() }
+	if isFalse(warning) && isFalse(critical) {
+		resp.Diagnostics.AddAttributeError(path.Root("critical_enabled"), "No Threshold Enabled",
+			"At least one of warning_enabled and critical_enabled must be true.")
+	}
+}
+
+// resolveThresholdFlags fills unset threshold flags with the server's
+// defaults (MetricRule.ActiveThresholds): both active, except a warning
+// threshold equal to the critical one.
+func resolveThresholdFlags(data *metricAlertRuleResourceData) {
+	if data.CriticalEnabled.IsNull() || data.CriticalEnabled.IsUnknown() {
+		data.CriticalEnabled = types.BoolValue(true)
+	}
+	if data.WarningEnabled.IsNull() || data.WarningEnabled.IsUnknown() {
+		data.WarningEnabled = types.BoolValue(data.WarningValue.ValueFloat64() != data.CriticalValue.ValueFloat64())
+	}
+}
+
+// thresholdFlagsFromAPI returns a stored rule's threshold flags. Rules saved
+// before the flags existed, or by an older provider, have neither set, which
+// the server treats as the defaults.
+func thresholdFlagsFromAPI(rule *axonopsClient.MetricAlertRule) (warning, critical bool) {
+	if !rule.WarningValueActive && !rule.CriticalValueActive {
+		return rule.WarningValue != rule.CriticalValue, true
+	}
+	return rule.WarningValueActive, rule.CriticalValueActive
+}
+
 func (r *metricAlertRuleResource) buildRule(ctx context.Context, data *metricAlertRuleResourceData, filters []axonopsClient.MetricAlertFilter) axonopsClient.MetricAlertRule {
 	// Extract annotations
 	var ann annotationsModel
@@ -509,15 +563,17 @@ func (r *metricAlertRuleResource) buildRule(ctx context.Context, data *metricAle
 	}
 
 	return axonopsClient.MetricAlertRule{
-		ID:            data.ID.ValueString(),
-		CorrelationId: data.CorrelationId.ValueString(),
-		WidgetTitle:   data.Chart.ValueString(),
-		Alert:         data.Name.ValueString(),
-		For:           data.Duration.ValueString(),
-		Operator:      data.Operator.ValueString(),
-		WarningValue:  data.WarningValue.ValueFloat64(),
-		CriticalValue: data.CriticalValue.ValueFloat64(),
-		Expr:          fmt.Sprintf("%s %s %s", data.Metric.ValueString(), data.Operator.ValueString(), strconv.FormatFloat(data.WarningValue.ValueFloat64(), 'f', -1, 64)),
+		ID:                  data.ID.ValueString(),
+		CorrelationId:       data.CorrelationId.ValueString(),
+		WidgetTitle:         data.Chart.ValueString(),
+		Alert:               data.Name.ValueString(),
+		For:                 data.Duration.ValueString(),
+		Operator:            data.Operator.ValueString(),
+		WarningValue:        data.WarningValue.ValueFloat64(),
+		CriticalValue:       data.CriticalValue.ValueFloat64(),
+		WarningValueActive:  data.WarningEnabled.ValueBool(),
+		CriticalValueActive: data.CriticalEnabled.ValueBool(),
+		Expr:                fmt.Sprintf("%s %s %s", data.Metric.ValueString(), data.Operator.ValueString(), strconv.FormatFloat(data.WarningValue.ValueFloat64(), 'f', -1, 64)),
 		Annotations: axonopsClient.MetricAlertAnnotations{
 			Description: ann.Description.ValueString(),
 			Summary:     summary,
@@ -599,6 +655,7 @@ func (r *metricAlertRuleResource) Create(ctx context.Context, req resource.Creat
 		resp.Diagnostics.Append(diags...)
 	}
 
+	resolveThresholdFlags(&data)
 	filters := r.buildFilters(ctx, &data)
 	rule := r.buildRule(ctx, &data, filters)
 	tflog.Debug(ctx, "Built alert rule expression", map[string]interface{}{
@@ -676,6 +733,9 @@ func (r *metricAlertRuleResource) Read(ctx context.Context, req resource.ReadReq
 	data.Operator = types.StringValue(found.Operator)
 	data.WarningValue = types.Float64Value(found.WarningValue)
 	data.CriticalValue = types.Float64Value(found.CriticalValue)
+	warningEnabled, criticalEnabled := thresholdFlagsFromAPI(found)
+	data.WarningEnabled = types.BoolValue(warningEnabled)
+	data.CriticalEnabled = types.BoolValue(criticalEnabled)
 	data.Duration = types.StringValue(found.For)
 	data.CorrelationId = types.StringValue(found.CorrelationId)
 
@@ -775,6 +835,7 @@ func (r *metricAlertRuleResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.Append(diags...)
 	}
 
+	resolveThresholdFlags(&planData)
 	filters := r.buildFilters(ctx, &planData)
 	rule := r.buildRule(ctx, &planData, filters)
 
@@ -878,6 +939,9 @@ func (r *metricAlertRuleResource) ImportState(ctx context.Context, req resource.
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("operator"), found.Operator)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("warning_value"), found.WarningValue)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("critical_value"), found.CriticalValue)...)
+	warningEnabled, criticalEnabled := thresholdFlagsFromAPI(found)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("warning_enabled"), warningEnabled)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("critical_enabled"), criticalEnabled)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("duration"), found.For)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("correlation_id"), found.CorrelationId)...)
 
