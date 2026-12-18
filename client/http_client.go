@@ -290,7 +290,7 @@ func (c *AxonopsHttpClient) GetTopic(ctx context.Context, topicName, clusterName
 	}
 	debugResponse(resp, bodyBytes)
 
-	if resp.StatusCode == 404 {
+	if resp.StatusCode == 404 || isTopicNotFound(resp.StatusCode, bodyBytes, topicName) {
 		return nil, nil
 	}
 	if resp.StatusCode != 200 {
@@ -340,6 +340,22 @@ func (c *AxonopsHttpClient) GetTopic(ctx context.Context, topicName, clusterName
 	}
 
 	return &topicInfo, nil
+}
+
+// isTopicNotFound reports whether a failed topic read means the topic does not
+// exist. The AxonOps server answers a missing topic with a 500 and
+// {"error":"topic with name: <name> not found"} rather than a 404.
+func isTopicNotFound(status int, body []byte, topicName string) bool {
+	if status != http.StatusInternalServerError {
+		return false
+	}
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &e) != nil {
+		return false
+	}
+	return e.Error == "topic with name: "+topicName+" not found"
 }
 
 // GetTopics retrieves all topics for a cluster
